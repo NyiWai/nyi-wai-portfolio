@@ -1,74 +1,80 @@
-import { lazy, Suspense } from "react";
-import { Mail, Code2 } from "lucide-react";
-import PortraitArch from "./PortraitArch";
-import LinkedinIcon from "./LinkedinIcon";
-import ErrorBoundary from "./ErrorBoundary";
+import { useEffect, useRef, useState } from "react";
 
-
-
-const HoloCore = lazy(() => import("./HoloCore"));
-
-const socials = [
-  { href: "mailto:nyiwaiph29@gmail.com", label: "Email", icon: Mail },
-  { href: "https://github.com/NyiWai", label: "GitHub", icon: Code2 },
-  { href: "https://www.linkedin.com/in/nyi-wai-phyo-0040a7309/", label: "LinkedIn", icon: LinkedinIcon},
-];
+const PHOTO = `${import.meta.env.BASE_URL}nyi-wai.webp`;
 
 export default function Hero() {
+  const section = useRef<HTMLElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [helm, setHelm] = useState(false);
+  const helmRef = useRef(false);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    helmRef.current = helm;
+  }, [helm]);
+
+  useEffect(() => {
+    const el = section.current!;
+    const progress = () => {
+      const r = el.getBoundingClientRect();
+      return Math.min(1, Math.max(0, -r.top / Math.max(1, r.height - innerHeight)));
+    };
+    const paint = () => {
+      const p = progress();
+      el.style.setProperty("--p", p.toFixed(4));
+      el.toggleAttribute("data-moving", p > 0.17);
+    };
+    paint();
+    addEventListener("scroll", paint, { passive: true });
+
+    let stop: (() => void) | undefined;
+    let gone = false;
+    // Three.js loads after the first paint; the plain photo stays if WebGL is missing
+    import("../three/stage")
+      .then(({ heroStage }) => {
+        if (gone || !canvas.current) return;
+        stop = heroStage(canvas.current, {
+          photo: PHOTO,
+          progress,
+          helmOn: () => helmRef.current,
+          onReady: () => setReady(true),
+        });
+      })
+      .catch((e) => console.warn("3D scene unavailable, showing the photo instead.", e));
+    return () => {
+      gone = true;
+      removeEventListener("scroll", paint);
+      stop?.();
+    };
+  }, []);
+
   return (
-    <section id="top" className="relative overflow-hidden pt-32 pb-20 md:pt-40 md:pb-28">
-      <div className="grid-texture pointer-events-none absolute inset-0 [mask-image:radial-gradient(ellipse_at_top,black,transparent_70%)]" />
-      <ErrorBoundary>
-        <Suspense fallback={null}>
-          <HoloCore />
-        </Suspense>
-      </ErrorBoundary>
-
-      <div className="relative mx-auto grid max-w-6xl items-center gap-14 px-6 md:grid-cols-[0.9fr_1.1fr] md:px-10">
-        <div className="order-2 flex flex-col items-center gap-6 md:order-1 md:items-start animate-fade-up">
-          <PortraitArch />
-          <div className="flex justify-center gap-3 md:justify-start">
-            {socials.map(({ href, label, icon: Icon }) => (
-              <a
-                key={label}
-                href={href}
-                aria-label={label}
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-divider text-muted transition-colors hover:border-accent hover:text-accent"
-              >
-                <Icon size={16} strokeWidth={1.75} />
-              </a>
-            ))}
-          </div>
-        </div>
-
-        <div className="order-1 md:order-2 animate-fade-up [animation-delay:120ms]">
-          <p className="font-mono text-xs tracking-[0.2em] text-accent">
-            &lt;/&gt; SOFTWARE ENGINEER &amp; ENTREPRENEUR
+    <section id="top" ref={section} className={`hero ${ready ? "is-ready" : ""}`}>
+      <div className="hero-stage">
+        <h1 aria-label="Nyi Wai">
+          <span aria-hidden="true">Nyi</span> <span aria-hidden="true">Wai</span>
+        </h1>
+        <img className="hero-photo" src={PHOTO} alt="Portrait of Nyi Wai at his desk" width={884} height={1000} />
+        <canvas ref={canvas} aria-hidden="true" />
+        <div className="hero-copy">
+          <p>
+            Software engineer and entrepreneur. I design and build software end to end, for clients and for my own
+            products.
           </p>
-          <h1 className="animate-flicker-in text-glow mt-4 font-display text-4xl font-semibold leading-[1.1] text-heading text-balance md:text-6xl">
-            Hi, I&apos;m Nyi Wai.
-          </h1>
-          <p className="mt-6 max-w-md font-body text-base leading-relaxed text-body md:text-lg">
-            I design and build software end-to-end — from system architecture
-            to the interface people actually use. Currently splitting my time
-            between client engineering work and my own products.
-          </p>
-
-          <div className="mt-8 flex flex-wrap items-center gap-4">
-            <a
-              href="#experience"
-              className="rounded-full bg-heading px-6 py-3 font-body text-sm font-medium text-background transition-opacity hover:opacity-90"
-            >
-              See my work
-            </a>
-            <a
-              href="#contact"
-              className="rounded-full border border-divider px-6 py-3 font-body text-sm font-medium text-heading transition-colors hover:border-accent hover:text-accent"
-            >
-              Get in touch
-            </a>
-          </div>
+          <a href="#work" className="btn btn-solid">
+            See my work
+          </a>
         </div>
+        <button
+          type="button"
+          className="btn btn-line hero-helm"
+          disabled={!ready}
+          aria-pressed={helm}
+          onClick={() => setHelm((v) => !v)}
+        >
+          {helm ? "Open the helm" : "Close the helm"}
+        </button>
+        <div className="hero-dusk" aria-hidden="true" />
       </div>
     </section>
   );

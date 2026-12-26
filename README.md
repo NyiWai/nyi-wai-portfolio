@@ -1,48 +1,27 @@
-# Nyi Wai — Portfolio
+# Nyi Wai: portfolio
 
-A personal portfolio site built with **React + Vite + TypeScript + Tailwind CSS v4**, based on a hand-drawn wireframe.
+React 19, Vite, TypeScript, Tailwind CSS v4 and Three.js.
 
-## Run locally
+## Run
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open http://localhost:5173.
+`npm run build` writes the static site to `dist/`. Vercel builds it with its default Vite settings.
 
-## Add your photo
+## Change things
 
-The hero expects a **transparent-background PNG cutout** of you at:
+| What | Where |
+| --- | --- |
+| Projects, skills, email, links | `src/data/projects.ts` |
+| Project logos | put a square image in `public/`, then set `logo: "file.webp"` on the project |
+| Portrait | `public/nyi-wai.webp` (884 x 1000, transparent background) |
+| Colours | the variables at the top of `src/index.css` |
+| Armour shapes and materials | `src/three/armour.ts` |
+| Camera, scroll and pointer motion | `src/three/stage.ts` |
 
-```
-public/nyi-wai.png
-```
+If you use a different portrait, adjust the helm position (`EYE` and `helm.group.position`) in `src/three/stage.ts`.
 
-Take a portrait photo, remove the background (e.g. remove.bg, Photopea, or the `rembg` CLI), and export as a real PNG with transparency (not a screenshot of a preview — that bakes in a fake checkerboard). Drop it in with that exact filename — no code changes needed.
-
-## Build for production
-
-```bash
-npm run build
-```
-
-Outputs static files to `dist/`. Preview the production build locally with:
-
-```bash
-npm run preview
-```
-
-## Deploy to Vercel (free)
-
-1. Push this folder to a GitHub repository.
-2. Go to https://vercel.com, sign in with GitHub, click "Add New Project," and import the repo.
-3. Vercel auto-detects Vite — leave the defaults (Build Command: `npm run build`, Output Directory: `dist`) and click **Deploy**.
-4. You'll get a free `yourproject.vercel.app` URL — no payment info required for this tier.
-
-## Customize
-
-- Palette, fonts: `src/index.css`
-- Copy and sections: `src/components/*.tsx`
-- Replace the placeholder email/social links in `src/components/Hero.tsx` and `src/components/Contact.tsx` with your real ones.
-- Your photo: `src/components/PortraitArch.tsx` reads from `public/nyi-wai.png` — see "Add your photo" above.
+Visitors who ask for reduced motion get a still version, and the plain photo stays if WebGL is missing.
