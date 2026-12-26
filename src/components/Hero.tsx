@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 
-const PHOTO = `${import.meta.env.BASE_URL}nyi-wai.webp`;
+const POSTER = `${import.meta.env.BASE_URL}nyi-wai-3d.webp`;
 
 export default function Hero() {
   const section = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [helm, setHelm] = useState(false);
-  const helmRef = useRef(false);
+  const [machine, setMachine] = useState(false);
+  const machineRef = useRef(false);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    helmRef.current = helm;
-  }, [helm]);
+    machineRef.current = machine;
+  }, [machine]);
 
   useEffect(() => {
     const el = section.current!;
@@ -29,18 +29,20 @@ export default function Hero() {
 
     let stop: (() => void) | undefined;
     let gone = false;
-    // Three.js loads after the first paint; the plain photo stays if WebGL is missing
+    // Three.js loads after the first paint; a still picture holds the place until then, or if WebGL is missing
     import("../three/stage")
-      .then(({ heroStage }) => {
-        if (gone || !canvas.current) return;
-        stop = heroStage(canvas.current, {
-          photo: PHOTO,
+      .then(({ heroStage }) =>
+        heroStage(canvas.current!, {
           progress,
-          helmOn: () => helmRef.current,
+          machine: () => machineRef.current,
           onReady: () => setReady(true),
-        });
+        }),
+      )
+      .then((dispose) => {
+        if (gone) dispose();
+        else stop = dispose;
       })
-      .catch((e) => console.warn("3D scene unavailable, showing the photo instead.", e));
+      .catch((e) => console.warn("3D scene unavailable, showing the picture instead.", e));
     return () => {
       gone = true;
       removeEventListener("scroll", paint);
@@ -54,7 +56,7 @@ export default function Hero() {
         <h1 aria-label="Nyi Wai">
           <span aria-hidden="true">Nyi</span> <span aria-hidden="true">Wai</span>
         </h1>
-        <img className="hero-photo" src={PHOTO} alt="Portrait of Nyi Wai at his desk" width={884} height={1000} />
+        <img className="hero-photo" src={POSTER} alt="3D cartoon portrait of Nyi Wai" width={1400} height={1400} />
         <canvas ref={canvas} aria-hidden="true" />
         <div className="hero-copy">
           <p>
@@ -67,12 +69,12 @@ export default function Hero() {
         </div>
         <button
           type="button"
-          className="btn btn-line hero-helm"
+          className="btn btn-line hero-switch"
           disabled={!ready}
-          aria-pressed={helm}
-          onClick={() => setHelm((v) => !v)}
+          aria-pressed={machine}
+          onClick={() => setMachine((v) => !v)}
         >
-          {helm ? "Open the helm" : "Close the helm"}
+          {machine ? "Back to human" : "Switch to machine"}
         </button>
         <div className="hero-dusk" aria-hidden="true" />
       </div>

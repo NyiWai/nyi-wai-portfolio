@@ -31,6 +31,7 @@ export const projects: Project[] = [
   },
   {
     name: "CareHour",
+    logo: "carehour.webp",
     kind: "Medication and care app",
     year: "2026",
     status: "In development",
@@ -77,11 +78,22 @@ export const projects: Project[] = [
   },
 ];
 
-export const stack = [
-  { group: "Languages", items: ["Python", "TypeScript", "JavaScript", "C++", "C", "PHP", "Java"] },
-  { group: "Frameworks", items: ["React", "Next.js", "Node.js", "Django", "React Native", "Laravel"] },
-  { group: "Data", items: ["PostgreSQL", "MySQL", "Supabase", "Firebase"] },
-  { group: "Infrastructure", items: ["Docker", "AWS", "Linux"] },
+interface Skill {
+  group: string;
+  items: string[];
+  /** AI tools being learned now; shown in crimson. Move one to `items` once you use it in real work. */
+  ai?: string[];
+}
+
+export const stack: Skill[] = [
+  { group: "Languages", items: ["Python", "TypeScript", "JavaScript", "C++", "C", "PHP", "Java"], ai: ["SQL", "CUDA"] },
+  {
+    group: "Frameworks",
+    items: ["React", "Next.js", "Node.js", "Django", "React Native", "Laravel"],
+    ai: ["PyTorch", "scikit-learn", "Hugging Face", "LangChain", "FastAPI"],
+  },
+  { group: "Data", items: ["PostgreSQL", "MySQL", "Supabase", "Firebase"], ai: ["pgvector"] },
+  { group: "Infrastructure", items: ["Docker", "AWS", "Linux"], ai: ["Ollama", "MLflow", "Amazon SageMaker"] },
   { group: "Design", items: ["Illustrator", "Figma", "Blender", "Canva"] },
 ];
 

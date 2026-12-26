@@ -17,11 +17,13 @@ npm run dev
 | --- | --- |
 | Projects, skills, email, links | `src/data/projects.ts` |
 | Project logos | put a square image in `public/`, then set `logo: "file.webp"` on the project |
-| Portrait | `public/nyi-wai.webp` (884 x 1000, transparent background) |
 | Colours | the variables at the top of `src/index.css` |
-| Armour shapes and materials | `src/three/armour.ts` |
+| 3D figure: materials, cables, eyes | `src/three/figure.ts` |
 | Camera, scroll and pointer motion | `src/three/stage.ts` |
+| Sparks and lightning | `src/three/sparks.ts` |
+| Figure geometry and painted face | `public/figure/` |
+| Still picture shown before the 3D loads | `public/nyi-wai-3d.webp` |
 
-If you use a different portrait, adjust the helm position (`EYE` and `helm.group.position`) in `src/three/stage.ts`.
+AI tools listed under `ai` in `src/data/projects.ts` show in crimson as "learning now". Move one to `items` once you use it in real work.
 
-Visitors who ask for reduced motion get a still version, and the plain photo stays if WebGL is missing.
+Visitors who ask for reduced motion get a still version, and the still picture stays if WebGL is missing.

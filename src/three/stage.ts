@@ -1,27 +1,36 @@
 import * as THREE from "three";
-import { buildBody, buildHelm, makeMaterials, pose, studio } from "./armour";
+import { buildFigure, HEAD_DROP, loadAssets, REACH, SHOCK, studio } from "./figure";
+import type { Figure } from "./figure";
+import { sparks } from "./sparks";
 
-export const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const { lerp, clamp, damp, smoothstep, degToRad } = THREE.MathUtils;
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Renderer, pointer tracking and a loop that sleeps while off screen. */
 function stage(canvas: HTMLCanvasElement) {
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 1.12;
   const scene = new THREE.Scene();
   scene.environment = studio(renderer);
-  const key = new THREE.DirectionalLight("#fff4e6", 1.6);
-  key.position.set(-3, 6, 8);
-  scene.add(key);
-  const camera = new THREE.PerspectiveCamera(26, 1, 0.05, 120);
+  scene.environmentIntensity = 0.75;
+  const light = (color: string, power: number, x: number, y: number, z: number) => {
+    const l = new THREE.DirectionalLight(color, power);
+    l.position.set(x, y, z);
+    scene.add(l);
+  };
+  light("#fff1e2", 2.1, -4, 5, 7);
+  light("#ff4a3d", 1.2, -7, 1, -5);
+  light("#d6e6ff", 2.4, 7, 4, -4);
+  const camera = new THREE.PerspectiveCamera(22, 1, 0.05, 120);
   const pointer = new THREE.Vector2();
   const eased = new THREE.Vector2();
   const onMove = (e: PointerEvent) => {
     const r = canvas.getBoundingClientRect();
     pointer.set(
-      THREE.MathUtils.clamp(((e.clientX - r.left) / r.width) * 2 - 1, -1, 1),
-      THREE.MathUtils.clamp(((e.clientY - r.top) / r.height) * 2 - 1, -1, 1),
+      clamp(((e.clientX - r.left) / r.width) * 2 - 1, -1, 1),
+      clamp(((e.clientY - r.top) / r.height) * 2 - 1, -1, 1),
     );
   };
   addEventListener("pointermove", onMove, { passive: true });
@@ -50,26 +59,22 @@ function stage(canvas: HTMLCanvasElement) {
     cancelAnimationFrame(raf);
     if (e.isIntersecting) raf = requestAnimationFrame(loop);
   });
-  seen.observe(canvas);
   fit();
-
   return {
     scene,
     camera,
-    onFrame: (f: typeof frame) => (frame = f),
+    renderer,
+    start(f: typeof frame) {
+      frame = f;
+      seen.observe(canvas);
+    },
     dispose() {
       cancelAnimationFrame(raf);
       size.disconnect();
       seen.disconnect();
       removeEventListener("pointermove", onMove);
       scene.traverse((o) => {
-        if (o instanceof THREE.Mesh) {
-          o.geometry.dispose();
-          for (const m of [o.material].flat()) {
-            (m as THREE.MeshBasicMaterial).map?.dispose();
-            m.dispose();
-          }
-        }
+        if (o instanceof THREE.Mesh) (o.material as THREE.Material).dispose();
       });
       scene.environment?.dispose();
       renderer.dispose();
@@ -77,106 +82,120 @@ function stage(canvas: HTMLCanvasElement) {
   };
 }
 
-const EYE = { x: -0.07, y: 1.3 };
-const FLOOR = -4.0; // the desk in the photo stays below the bottom edge
+/** Eyes that lead the head, and a blink now and then. */
+function gaze(fig: Figure) {
+  let next = 0;
+  let from = -9;
+  return (time: number, x: number, y: number, moving: boolean) => {
+    if (!next) next = time + 3;
+    if (moving && time > next) {
+      from = time;
+      next = time + 2.4 + Math.random() * 3.5;
+    }
+    const shut = Math.sin(Math.min(1, (time - from) / 0.19) * Math.PI);
+    fig.balls.forEach((b) => b.rotation.set(clamp(y, -0.2, 0.2), clamp(x, -0.4, 0.4), 0));
+    fig.lids.forEach((l) => (l.rotation.x = lerp(-0.55, 1.45, shut)));
+  };
+}
 
 interface HeroOptions {
-  photo: string;
   /** 0..1 through the hero's scroll */
   progress: () => number;
   /** visitor pressed the button */
-  helmOn: () => boolean;
+  machine: () => boolean;
   onReady: () => void;
 }
 
-export function heroStage(canvas: HTMLCanvasElement, o: HeroOptions) {
+export async function heroStage(canvas: HTMLCanvasElement, o: HeroOptions) {
+  const assets = await loadAssets();
   const st = stage(canvas);
-  const still = reducedMotion();
-  const mats = makeMaterials();
-  const rig = new THREE.Group();
-  st.scene.add(rig);
+  const calm = still();
+  const fig = buildFigure(assets);
+  const fx = sparks(fig);
+  fig.root.add(fx.mesh);
+  st.scene.add(fig.root);
+  const flash = new THREE.PointLight("#8fdcff", 0, 6, 1.6);
+  fig.root.add(flash);
+  const look = gaze(fig);
 
-  const tex = new THREE.TextureLoader().load(o.photo, o.onReady);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  const photo = new THREE.Mesh(
-    new THREE.PlaneGeometry(8.84, 10),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.02, toneMapped: false }),
-  );
-  rig.add(photo);
+  let pressed = 0;
+  let turn = 0;
+  let shake = 0;
+  let first = true;
+  st.start((dt, time, p) => {
+    const prog = calm ? 0 : o.progress();
+    pressed = calm ? +o.machine() : clamp(pressed + (o.machine() ? dt : -dt) / 2.6, 0, 1);
+    const want = Math.max(pressed, smoothstep(prog, 0.05, 0.6));
+    const before = turn;
+    turn = calm ? want : damp(turn, want, 9, dt);
+    const speed = Math.min(1, (Math.abs(turn - before) / Math.max(dt, 1e-3)) * 1.6);
+    const busy = turn > 0.004 && turn < 0.985;
+    // linger on the face, then run down the body
+    const R = turn < 0.002 ? -9 : lerp(-0.45, REACH, turn ** 1.35);
+    fig.u.uR.value = turn > 0.995 ? 99 : R;
+    fig.u.uTime.value = time;
+    fig.irises.forEach((m) => (m.userData.glow.value = 0.4 + smoothstep(turn, 0.75, 1) * 1.1 + (busy ? Math.random() * 1.2 : 0)));
 
-  const body = buildBody(mats);
-  rig.add(body.group);
-  const helm = buildHelm(mats);
-  helm.group.position.set(EYE.x, 1.42, 0.1);
-  rig.add(helm.group);
+    if (!calm) {
+      const idle = turn >= 0.985 ? 5 : 0;
+      const arcs = fx.step(dt, busy ? 60 + speed * 300 : idle, busy ? 12 + speed * 26 : idle * 0.25, busy ? R : 1.1);
+      shake = damp(shake, busy ? 0.25 + speed : 0, 10, dt);
+      flash.intensity = busy ? (arcs ? 26 : 5) * (0.4 + Math.random()) : 0;
+      flash.position.set(SHOCK.x + 0.8 - R * 0.35, SHOCK.y - R * 0.45, 1.5);
+    }
 
-  const base = new Map();
-  let worn = still ? 1 : 0;
-  let shut = 0;
-  let flash = 0;
-  let clock = 0;
+    const quiet = 1 - smoothstep(prog, 0.6, 0.95);
+    const breathe = calm ? 0 : Math.sin(time * 1.5) * 0.012;
+    const j = () => (Math.random() - 0.5) * 0.035 * shake;
+    const yaw = lerp(0.04, -0.5, smoothstep(turn, 0.0, 0.9)) * quiet + p.x * 0.3 * quiet;
+    fig.head.rotation.set(p.y * 0.14 * quiet + breathe + j(), yaw + j(), j() + 0.02);
+    fig.root.rotation.set(0, lerp(0.03, -0.2, turn) * quiet + p.x * 0.06 * quiet, 0);
+    look(time, p.x * 0.3 - yaw * 0.35, p.y * 0.15, !calm && turn < 0.5);
 
-  st.onFrame((dt, time, p) => {
-    clock += dt;
-    const prog = still ? 0 : o.progress();
-    worn = Math.min(1, worn + (clock > 0.35 ? dt / 1.9 : 0));
-    const want = Math.max(o.helmOn() ? 1 : 0, THREE.MathUtils.smoothstep(prog, 0.04, 0.46));
-    const before = shut;
-    shut = still ? want : THREE.MathUtils.damp(shut, want, 7, dt);
-    if (before < 0.985 && shut >= 0.985) flash = 1;
-    flash *= Math.exp(-dt * 3);
-
-    pose(body.parts, worn, base);
-    // parts hang in the air around him until the helm closes
-    pose(helm.parts, shut * worn, base);
-    const loose = 1 - shut;
-    if (!still) helm.parts.forEach(({ object }, i) => (object.position.y += Math.sin(time * 1.1 + i * 1.7) * 0.06 * loose));
-    const arrive = 1 - (1 - worn) ** 3;
-    helm.group.scale.setScalar(lerp(1.9, 1, arrive));
-    helm.group.position.z = lerp(9, 0.1, arrive);
-
-    const calm = 1 - prog;
-    rig.rotation.set(p.y * 0.03 * calm, p.x * 0.1 * calm, 0);
-    // once closed, the helm is free to look at the visitor
-    helm.group.rotation.set(p.y * 0.16 * shut * calm, p.x * 0.42 * shut * calm, 0);
-    mats.glow.color.set("#ffd98a").multiplyScalar(0.35 + shut * 1.1 + flash * 4);
-
-    // frame: whole figure, then a push into the eye slit
+    // whole bust first, then a push into the eye
     const cam = st.camera;
-    const tall = Math.max(9.7, 8.7 / cam.aspect);
-    const far = tall / 2 / Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
-    const push = THREE.MathUtils.smoothstep(prog, 0.5, 1);
-    const near = 2.35;
-    cam.position.set(
-      lerp(0, 0.62, push),
-      lerp(FLOOR + tall / 2, EYE.y + 0.13, 1 - (1 - push) ** 2.2),
-      far * (near / far) ** push,
-    );
+    const tall = Math.max(7.9, 6.3 / cam.aspect);
+    const far = tall / 2 / Math.tan(degToRad(cam.fov / 2));
+    const push = smoothstep(prog, 0.68, 1);
+    const eye = assets.eyes[1].c;
+    cam.position.set(lerp(0, eye[0], push), lerp(-4.55 + tall / 2, eye[1] - HEAD_DROP, 1 - (1 - push) ** 2.2), far * (1.05 / far) ** push);
+    if (first) {
+      first = false;
+      requestAnimationFrame(o.onReady);
+    }
   });
   return st.dispose;
 }
-const lerp = THREE.MathUtils.lerp;
 
-/** The helm alone, watching the pointer. */
-export function helmStage(canvas: HTMLCanvasElement, isOpen: () => boolean) {
+/** The machine alone, watching the pointer. */
+export async function machineStage(canvas: HTMLCanvasElement, surge: () => boolean) {
+  const assets = await loadAssets();
   const st = stage(canvas);
-  const still = reducedMotion();
-  const mats = makeMaterials();
-  const helm = buildHelm(mats);
-  st.scene.add(helm.group);
-  const base = new Map();
-  let shut = 0;
-  let clock = 0;
-  st.onFrame((dt, time, p) => {
-    clock += dt;
-    const want = isOpen() ? 0.3 : clock > 0.4 || still ? 1 : 0;
-    shut = still ? want : THREE.MathUtils.damp(shut, want, 3.2, dt);
-    pose(helm.parts, shut, base);
-    helm.group.rotation.set(p.y * 0.3, p.x * 0.75 + (still ? 0 : Math.sin(time * 0.5) * 0.05), 0);
-    mats.glow.color.set("#ffd98a").multiplyScalar(0.5 + shut * 1.6);
-    const tall = Math.max(8.6, 6.6 / st.camera.aspect);
-    st.camera.position.set(0, 1.0, tall / 2 / Math.tan(THREE.MathUtils.degToRad(13)));
+  const calm = still();
+  const fig = buildFigure(assets, true);
+  const fx = sparks(fig);
+  fig.root.add(fx.mesh);
+  st.scene.add(fig.root);
+  const flash = new THREE.PointLight("#8fdcff", 0, 7, 1.5);
+  flash.position.set(1.4, 0.6, 1.6);
+  fig.root.add(flash);
+  const look = gaze(fig);
+  let power = 0;
+  st.start((dt, time, p) => {
+    const on = surge();
+    power = damp(power, +on, 4, dt);
+    fig.u.uTime.value = time;
+    fig.irises.forEach((m) => (m.userData.glow.value = 1.3 + power * 2.5));
+    if (!calm) {
+      const arcs = fx.step(dt, 4 + power * 130, 1 + power * 24, 0.6 + Math.random() * 3 * power);
+      flash.intensity = power * (arcs ? 24 : 3) * (0.4 + Math.random());
+    }
+    const yaw = -0.42 + p.x * 0.55;
+    fig.head.rotation.set(p.y * 0.2 + (calm ? 0 : Math.sin(time * 1.2) * 0.012), yaw, 0.02);
+    fig.root.rotation.y = -0.22 + p.x * 0.1;
+    look(time, p.x * 0.3 - yaw * 0.3, p.y * 0.15, false);
+    const tall = Math.max(7.2, 5.6 / st.camera.aspect);
+    st.camera.position.set(0, -4.4 + tall / 2, tall / 2 / Math.tan(degToRad(11)));
   });
   return st.dispose;
 }
