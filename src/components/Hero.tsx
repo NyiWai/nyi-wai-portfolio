@@ -5,13 +5,7 @@ const POSTER = `${import.meta.env.BASE_URL}nyi-wai-3d.webp`;
 export default function Hero() {
   const section = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [machine, setMachine] = useState(false);
-  const machineRef = useRef(false);
   const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    machineRef.current = machine;
-  }, [machine]);
 
   useEffect(() => {
     const el = section.current!;
@@ -34,7 +28,6 @@ export default function Hero() {
       .then(({ heroStage }) =>
         heroStage(canvas.current!, {
           progress,
-          machine: () => machineRef.current,
           onReady: () => setReady(true),
         }),
       )
@@ -56,7 +49,7 @@ export default function Hero() {
         <h1 aria-label="Nyi Wai">
           <span aria-hidden="true">Nyi</span> <span aria-hidden="true">Wai</span>
         </h1>
-        <img className="hero-photo" src={POSTER} alt="3D cartoon portrait of Nyi Wai" width={1400} height={1400} />
+        <img className="hero-photo" src={POSTER} alt="3D cyborg portrait of Nyi Wai" width={1200} height={1200} />
         <canvas ref={canvas} aria-hidden="true" />
         <div className="hero-copy">
           <p>
@@ -67,15 +60,6 @@ export default function Hero() {
             See my work
           </a>
         </div>
-        <button
-          type="button"
-          className="btn btn-line hero-switch"
-          disabled={!ready}
-          aria-pressed={machine}
-          onClick={() => setMachine((v) => !v)}
-        >
-          {machine ? "Back to human" : "Switch to machine"}
-        </button>
         <div className="hero-dusk" aria-hidden="true" />
       </div>
     </section>

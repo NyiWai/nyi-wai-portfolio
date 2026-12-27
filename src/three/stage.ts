@@ -1,7 +1,6 @@
 import * as THREE from "three";
-import { buildFigure, HEAD_DROP, loadAssets, REACH, SHOCK, studio } from "./figure";
+import { buildFigure, loadAssets, studio } from "./figure";
 import type { Figure } from "./figure";
-import { sparks } from "./sparks";
 
 const { lerp, clamp, damp, smoothstep, degToRad } = THREE.MathUtils;
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -12,6 +11,8 @@ function stage(canvas: HTMLCanvasElement) {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.VSMShadowMap;
   const scene = new THREE.Scene();
   scene.environment = studio(renderer);
   scene.environmentIntensity = 0.75;
@@ -19,10 +20,17 @@ function stage(canvas: HTMLCanvasElement) {
     const l = new THREE.DirectionalLight(color, power);
     l.position.set(x, y, z);
     scene.add(l);
+    return l;
   };
-  light("#fff1e2", 2.1, -4, 5, 7);
-  light("#ff4a3d", 1.2, -7, 1, -5);
-  light("#d6e6ff", 2.4, 7, 4, -4);
+  const key = light("#fff1e8", 2.1, -3.2, 5, 6.5);
+  key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024);
+  Object.assign(key.shadow.camera, { left: -2.6, right: 2.6, top: 2.8, bottom: -3.6, near: 2, far: 15 });
+  key.shadow.normalBias = 0.035;
+  key.shadow.radius = 6;
+  key.shadow.blurSamples = 14;
+  light("#a87bff", 1.5, -6, 2.5, -4);
+  light("#a87bff", 1.9, 6, 3, -3.5);
   const camera = new THREE.PerspectiveCamera(22, 1, 0.05, 120);
   const pointer = new THREE.Vector2();
   const eased = new THREE.Vector2();
@@ -93,16 +101,15 @@ function gaze(fig: Figure) {
       next = time + 2.4 + Math.random() * 3.5;
     }
     const shut = Math.sin(Math.min(1, (time - from) / 0.19) * Math.PI);
-    fig.balls.forEach((b) => b.rotation.set(clamp(y, -0.2, 0.2), clamp(x, -0.4, 0.4), 0));
-    fig.lids.forEach((l) => (l.rotation.x = lerp(-0.55, 1.45, shut)));
+    fig.u.uTime.value = time;
+    fig.u.uGaze.value.set(clamp(x * 2.5, -1, 1), clamp(-y * 5, -1, 1));
+    fig.u.uShut.value = shut;
   };
 }
 
 interface HeroOptions {
   /** 0..1 through the hero's scroll */
   progress: () => number;
-  /** visitor pressed the button */
-  machine: () => boolean;
   onReady: () => void;
 }
 
@@ -111,54 +118,26 @@ export async function heroStage(canvas: HTMLCanvasElement, o: HeroOptions) {
   const st = stage(canvas);
   const calm = still();
   const fig = buildFigure(assets);
-  const fx = sparks(fig);
-  fig.root.add(fx.mesh);
   st.scene.add(fig.root);
-  const flash = new THREE.PointLight("#8fdcff", 0, 6, 1.6);
-  fig.root.add(flash);
   const look = gaze(fig);
 
-  let pressed = 0;
-  let turn = 0;
-  let shake = 0;
   let first = true;
-  st.start((dt, time, p) => {
+  st.start((_dt, time, p) => {
     const prog = calm ? 0 : o.progress();
-    pressed = calm ? +o.machine() : clamp(pressed + (o.machine() ? dt : -dt) / 2.6, 0, 1);
-    const want = Math.max(pressed, smoothstep(prog, 0.05, 0.6));
-    const before = turn;
-    turn = calm ? want : damp(turn, want, 9, dt);
-    const speed = Math.min(1, (Math.abs(turn - before) / Math.max(dt, 1e-3)) * 1.6);
-    const busy = turn > 0.004 && turn < 0.985;
-    // linger on the face, then run down the body
-    const R = turn < 0.002 ? -9 : lerp(-0.45, REACH, turn ** 1.35);
-    fig.u.uR.value = turn > 0.995 ? 99 : R;
-    fig.u.uTime.value = time;
-    fig.irises.forEach((m) => (m.userData.glow.value = 0.4 + smoothstep(turn, 0.75, 1) * 1.1 + (busy ? Math.random() * 1.2 : 0)));
-
-    if (!calm) {
-      const idle = turn >= 0.985 ? 5 : 0;
-      const arcs = fx.step(dt, busy ? 60 + speed * 300 : idle, busy ? 12 + speed * 26 : idle * 0.25, busy ? R : 1.1);
-      shake = damp(shake, busy ? 0.25 + speed : 0, 10, dt);
-      flash.intensity = busy ? (arcs ? 26 : 5) * (0.4 + Math.random()) : 0;
-      flash.position.set(SHOCK.x + 0.8 - R * 0.35, SHOCK.y - R * 0.45, 1.5);
-    }
-
+    const turn = smoothstep(prog, 0.05, 0.6);
     const quiet = 1 - smoothstep(prog, 0.6, 0.95);
     const breathe = calm ? 0 : Math.sin(time * 1.5) * 0.012;
-    const j = () => (Math.random() - 0.5) * 0.035 * shake;
-    const yaw = lerp(0.04, -0.5, smoothstep(turn, 0.0, 0.9)) * quiet + p.x * 0.3 * quiet;
-    fig.head.rotation.set(p.y * 0.14 * quiet + breathe + j(), yaw + j(), j() + 0.02);
-    fig.root.rotation.set(0, lerp(0.03, -0.2, turn) * quiet + p.x * 0.06 * quiet, 0);
-    look(time, p.x * 0.3 - yaw * 0.35, p.y * 0.15, !calm && turn < 0.5);
+    const yaw = lerp(0.12, -0.2, smoothstep(turn, 0, 0.9)) * quiet + p.x * 0.32 * quiet;
+    fig.head.rotation.set(p.y * 0.14 * quiet + breathe, yaw, 0.02 * quiet);
+    fig.root.rotation.set(0, lerp(0.05, -0.08, turn) * quiet + p.x * 0.07 * quiet, 0);
+    look(time, p.x * 0.3 - yaw * 0.35, p.y * 0.15, !calm);
 
-    // whole bust first, then a push into the eye
+    // the whole bust first, then a push into the eye behind the faceplate
     const cam = st.camera;
-    const tall = Math.max(7.9, 6.3 / cam.aspect);
+    const tall = Math.max(7.2, 4.7 / cam.aspect);
     const far = tall / 2 / Math.tan(degToRad(cam.fov / 2));
     const push = smoothstep(prog, 0.68, 1);
-    const eye = assets.eyes[1].c;
-    cam.position.set(lerp(0, eye[0], push), lerp(-4.55 + tall / 2, eye[1] - HEAD_DROP, 1 - (1 - push) ** 2.2), far * (1.05 / far) ** push);
+    cam.position.set(lerp(0, fig.lens.x, push), lerp(-3.75 + tall / 2, fig.lens.y, 1 - (1 - push) ** 2.2), far * (1.7 / far) ** push);
     if (first) {
       first = false;
       requestAnimationFrame(o.onReady);
@@ -167,35 +146,36 @@ export async function heroStage(canvas: HTMLCanvasElement, o: HeroOptions) {
   return st.dispose;
 }
 
-/** The machine alone, watching the pointer. */
+/** The same cyborg in the AI section, where scrolling opens the skull. */
 export async function machineStage(canvas: HTMLCanvasElement, surge: () => boolean) {
   const assets = await loadAssets();
   const st = stage(canvas);
   const calm = still();
   const fig = buildFigure(assets, true);
-  const fx = sparks(fig);
-  fig.root.add(fx.mesh);
   st.scene.add(fig.root);
-  const flash = new THREE.PointLight("#8fdcff", 0, 7, 1.5);
-  flash.position.set(1.4, 0.6, 1.6);
-  fig.root.add(flash);
   const look = gaze(fig);
   let power = 0;
+  let k = 0;
   st.start((dt, time, p) => {
-    const on = surge();
-    power = damp(power, +on, 4, dt);
-    fig.u.uTime.value = time;
-    fig.irises.forEach((m) => (m.userData.glow.value = 1.3 + power * 2.5));
-    if (!calm) {
-      const arcs = fx.step(dt, 4 + power * 130, 1 + power * 24, 0.6 + Math.random() * 3 * power);
-      flash.intensity = power * (arcs ? 24 : 3) * (0.4 + Math.random());
-    }
-    const yaw = -0.42 + p.x * 0.55;
-    fig.head.rotation.set(p.y * 0.2 + (calm ? 0 : Math.sin(time * 1.2) * 0.012), yaw, 0.02);
-    fig.root.rotation.y = -0.22 + p.x * 0.1;
-    look(time, p.x * 0.3 - yaw * 0.3, p.y * 0.15, false);
-    const tall = Math.max(7.2, 5.6 / st.camera.aspect);
-    st.camera.position.set(0, -4.4 + tall / 2, tall / 2 / Math.tan(degToRad(11)));
+    power = damp(power, +surge(), 4, dt);
+    // opens as the section arrives, closes again as it leaves, whichever way
+    const box = canvas.getBoundingClientRect();
+    const middle = (box.top + box.height / 2) / innerHeight;
+    const want = (1 - smoothstep(middle, 0.6, 1.12)) * smoothstep(middle, 0.1, 0.36);
+    k = calm ? +(want > 0.5) : damp(k, want, 3.2, dt);
+    const clock = calm ? 0 : time;
+    fig.open(smoothstep(k, 0.24, 1));
+    fig.u.uAura.value = smoothstep(k, 0.02, 0.3) * (0.85 + 0.15 * Math.sin(clock * 1.7));
+    fig.u.uSeam.value = smoothstep(k, 0.1, 0.34) * (0.85 + 0.15 * Math.sin(clock * 1.7));
+    fig.core!.step(smoothstep(k, 0.2, 1), clock, power, st.renderer.domElement.height / 2 / Math.tan(degToRad(11)));
+
+    const yaw = -0.42 + p.x * 0.34;
+    const bow = 0.2 * smoothstep(k, 0.3, 1);
+    fig.head.rotation.set(p.y * 0.18 + bow + (calm ? 0 : Math.sin(time * 1.2) * 0.012), yaw, 0.02);
+    fig.root.rotation.y = -0.2 + p.x * 0.1;
+    look(time, p.x * 0.3 - yaw * 0.3, p.y * 0.15, !calm);
+    const tall = Math.max(7.1, 4.4 / st.camera.aspect);
+    st.camera.position.set(0, -3.6 + tall / 2, tall / 2 / Math.tan(degToRad(11)));
   });
   return st.dispose;
 }

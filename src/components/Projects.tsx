@@ -1,38 +1,5 @@
-import { useRef } from "react";
-import type { PointerEvent } from "react";
 import { projects } from "../data/projects";
-import type { Project } from "../data/projects";
-
-/** A stack of metal plates that fans out as the pointer crosses it. */
-function Emblem({ project }: { project: Project }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const move = (e: PointerEvent) => {
-    const el = ref.current!;
-    const r = el.getBoundingClientRect();
-    el.style.setProperty("--x", (((e.clientX - r.left) / r.width) * 2 - 1).toFixed(3));
-    el.style.setProperty("--y", (((e.clientY - r.top) / r.height) * 2 - 1).toFixed(3));
-  };
-  const rest = () => {
-    ref.current!.style.removeProperty("--x");
-    ref.current!.style.removeProperty("--y");
-  };
-  return (
-    <div ref={ref} className="emblem" onPointerMove={move} onPointerLeave={rest}>
-      <div className="emblem-tilt">
-        <i />
-        <i />
-        <i />
-        <div className="emblem-face">
-          {project.logo ? (
-            <img src={`${import.meta.env.BASE_URL}${project.logo}`} alt={`${project.name} logo`} width={512} height={512} loading="lazy" />
-          ) : (
-            <span aria-hidden="true">{project.name.replace(/[^A-Z]/g, "")}</span>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
+import Vitrine from "./Vitrine";
 
 export default function Projects() {
   return (
@@ -66,7 +33,7 @@ export default function Projects() {
                 </a>
               )}
             </div>
-            <Emblem project={p} />
+            <Vitrine project={p} />
           </div>
         </article>
       ))}

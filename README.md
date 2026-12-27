@@ -20,8 +20,9 @@ npm run dev
 | Colours | the variables at the top of `src/index.css` |
 | 3D figure: materials, cables, eyes | `src/three/figure.ts` |
 | Camera, scroll and pointer motion | `src/three/stage.ts` |
-| Sparks and lightning | `src/three/sparks.ts` |
-| Figure geometry and painted face | `public/figure/` |
+| Glass cases for the app icons | `src/three/vitrine.ts` |
+| AI core inside the skull | `src/three/core.ts` |
+| Figure geometry and face textures | `public/figure/` |
 | Still picture shown before the 3D loads | `public/nyi-wai-3d.webp` |
 
 AI tools listed under `ai` in `src/data/projects.ts` show in crimson as "learning now". Move one to `items` once you use it in real work.
