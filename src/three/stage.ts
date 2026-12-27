@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { buildBrain } from "./brain";
-import { buildFigure, loadAssets, studio } from "./figure";
+import { buildFigure, studio } from "./figure";
 import type { Figure } from "./figure";
 
 const { lerp, clamp, damp, smoothstep, degToRad } = THREE.MathUtils;
@@ -115,10 +115,9 @@ interface HeroOptions {
 }
 
 export async function heroStage(canvas: HTMLCanvasElement, o: HeroOptions) {
-  const assets = await loadAssets();
+  const fig = await buildFigure();
   const st = stage(canvas);
   const calm = still();
-  const fig = buildFigure(assets);
   st.scene.add(fig.root);
   const look = gaze(fig);
 
@@ -128,10 +127,11 @@ export async function heroStage(canvas: HTMLCanvasElement, o: HeroOptions) {
     const turn = smoothstep(prog, 0.05, 0.6);
     const quiet = 1 - smoothstep(prog, 0.6, 0.95);
     const breathe = calm ? 0 : Math.sin(time * 1.5) * 0.012;
-    const yaw = lerp(0.12, -0.2, smoothstep(turn, 0, 0.9)) * quiet + p.x * 0.32 * quiet;
-    fig.head.rotation.set(p.y * 0.14 * quiet + breathe, yaw, 0.02 * quiet);
-    fig.root.rotation.set(0, lerp(0.05, -0.08, turn) * quiet + p.x * 0.07 * quiet, 0);
-    look(time, p.x * 0.3 - yaw * 0.35, p.y * 0.15, !calm);
+    // small turns only: beyond these the picture has nothing more to show
+    const yaw = (lerp(0, -0.05, turn) + p.x * 0.15) * quiet;
+    fig.head.rotation.set((p.y * 0.07 + breathe * 0.6) * quiet, yaw, -p.x * 0.012 * quiet);
+    fig.root.rotation.set(0, p.x * 0.05 * quiet, 0);
+    look(time, p.x * 0.4, p.y * 0.2, !calm);
 
     // the whole bust first, then a push into the eye behind the faceplate
     const cam = st.camera;
