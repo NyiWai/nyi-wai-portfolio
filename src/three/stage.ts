@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { buildBrain } from "./brain";
 import { buildFigure, loadAssets, studio } from "./figure";
 import type { Figure } from "./figure";
 
@@ -25,12 +26,12 @@ function stage(canvas: HTMLCanvasElement) {
   const key = light("#fff1e8", 2.1, -3.2, 5, 6.5);
   key.castShadow = true;
   key.shadow.mapSize.set(1024, 1024);
-  Object.assign(key.shadow.camera, { left: -2.6, right: 2.6, top: 2.8, bottom: -3.6, near: 2, far: 15 });
+  Object.assign(key.shadow.camera, { left: -3.6, right: 3.6, top: 2.8, bottom: -4.6, near: 2, far: 15 });
   key.shadow.normalBias = 0.035;
   key.shadow.radius = 6;
   key.shadow.blurSamples = 14;
-  light("#a87bff", 1.5, -6, 2.5, -4);
-  light("#a87bff", 1.9, 6, 3, -3.5);
+  light("#c4a8ff", 1.3, -6, 2.5, -4);
+  light("#b795ff", 1.7, 6, 3, -3.5);
   const camera = new THREE.PerspectiveCamera(22, 1, 0.05, 120);
   const pointer = new THREE.Vector2();
   const eased = new THREE.Vector2();
@@ -134,10 +135,10 @@ export async function heroStage(canvas: HTMLCanvasElement, o: HeroOptions) {
 
     // the whole bust first, then a push into the eye behind the faceplate
     const cam = st.camera;
-    const tall = Math.max(7.2, 4.7 / cam.aspect);
+    const tall = Math.max(9, 5.9 / cam.aspect);
     const far = tall / 2 / Math.tan(degToRad(cam.fov / 2));
     const push = smoothstep(prog, 0.68, 1);
-    cam.position.set(lerp(0, fig.lens.x, push), lerp(-3.75 + tall / 2, fig.lens.y, 1 - (1 - push) ** 2.2), far * (1.7 / far) ** push);
+    cam.position.set(lerp(0, fig.lens.x, push), lerp(-4.85 + tall / 2, fig.lens.y, 1 - (1 - push) ** 2.2), far * (1.7 / far) ** push);
     if (first) {
       first = false;
       requestAnimationFrame(o.onReady);
@@ -146,36 +147,26 @@ export async function heroStage(canvas: HTMLCanvasElement, o: HeroOptions) {
   return st.dispose;
 }
 
-/** The same cyborg in the AI section, where scrolling opens the skull. */
-export async function machineStage(canvas: HTMLCanvasElement, surge: () => boolean) {
-  const assets = await loadAssets();
+/** The AI section: a thinking brain over a processor. */
+export async function brainStage(canvas: HTMLCanvasElement, surge: () => boolean) {
   const st = stage(canvas);
   const calm = still();
-  const fig = buildFigure(assets, true);
-  st.scene.add(fig.root);
-  const look = gaze(fig);
+  const brain = buildBrain();
+  st.scene.add(brain.group);
   let power = 0;
   let k = 0;
+  const lens = 2 * Math.tan(degToRad(11));
   st.start((dt, time, p) => {
     power = damp(power, +surge(), 4, dt);
-    // opens as the section arrives, closes again as it leaves, whichever way
+    // comes together as the section arrives, parts again as it leaves, whichever way
     const box = canvas.getBoundingClientRect();
     const middle = (box.top + box.height / 2) / innerHeight;
-    const want = (1 - smoothstep(middle, 0.6, 1.12)) * smoothstep(middle, 0.1, 0.36);
+    const want = (1 - smoothstep(middle, 0.6, 1.12)) * smoothstep(middle, 0.02, 0.3);
     k = calm ? +(want > 0.5) : damp(k, want, 3.2, dt);
-    const clock = calm ? 0 : time;
-    fig.open(smoothstep(k, 0.24, 1));
-    fig.u.uAura.value = smoothstep(k, 0.02, 0.3) * (0.85 + 0.15 * Math.sin(clock * 1.7));
-    fig.u.uSeam.value = smoothstep(k, 0.1, 0.34) * (0.85 + 0.15 * Math.sin(clock * 1.7));
-    fig.core!.step(smoothstep(k, 0.2, 1), clock, power, st.renderer.domElement.height / 2 / Math.tan(degToRad(11)));
-
-    const yaw = -0.42 + p.x * 0.34;
-    const bow = 0.2 * smoothstep(k, 0.3, 1);
-    fig.head.rotation.set(p.y * 0.18 + bow + (calm ? 0 : Math.sin(time * 1.2) * 0.012), yaw, 0.02);
-    fig.root.rotation.y = -0.2 + p.x * 0.1;
-    look(time, p.x * 0.3 - yaw * 0.3, p.y * 0.15, !calm);
-    const tall = Math.max(7.1, 4.4 / st.camera.aspect);
-    st.camera.position.set(0, -3.6 + tall / 2, tall / 2 / Math.tan(degToRad(11)));
+    const tall = Math.max(6.4, 5.2 / st.camera.aspect);
+    st.camera.position.set(0, 1.5, tall / lens);
+    st.camera.lookAt(0, -0.35, 0);
+    brain.step(k, calm ? 0 : time, calm ? 0 : dt, power, p, st.camera, st.renderer.domElement.height / lens);
   });
   return st.dispose;
 }

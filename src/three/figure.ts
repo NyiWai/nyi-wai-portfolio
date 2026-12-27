@@ -1,15 +1,11 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { buildCore } from "./core";
 
-/* One permanent cyborg: skin, faceplate, wired neck. The upper skull is made of
-   four real plates, hair included, that stay shut except in the AI section. */
+/* One permanent cyborg: skin, faceplate, wired neck. */
 
 const DIR = `${import.meta.env.BASE_URL}figure/`;
 const HEAD_PIVOT = new THREE.Vector3(0, -1.35, -0.15);
 const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-/** centre of the skull, and the ellipsoid its plates follow */
-export const SKULL = { c: v3(0, 0.62, -0.42), r: v3(1.17, 1.4, 1.46) };
 /** the eye behind the faceplate */
 const LENS = v3(0.582, 0.084, 0.72);
 
@@ -72,16 +68,12 @@ export interface Uniforms {
   uGaze: { value: THREE.Vector2 };
   /** 0 open, 1 closed */
   uShut: { value: number };
-  /** light in the seams of the skull */
-  uSeam: { value: number };
-  /** purple glow over the top of the head */
-  uAura: { value: number };
   uSkin: { value: THREE.Texture };
   uMaps: { value: THREE.Texture };
 }
 
 const COMMON = /* glsl */ `
-  uniform float uTime, uShut, uSeam, uAura; uniform vec2 uGaze, uSide; uniform sampler2D uSkin, uMaps;
+  uniform float uTime, uShut; uniform vec2 uGaze; uniform sampler2D uSkin, uMaps;
   varying vec3 vP, vN; varying vec4 vAtt;
   const vec3 VIOLET = vec3(.42, .13, 1.);
   float h31(vec3 p){ p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
@@ -90,12 +82,6 @@ const COMMON = /* glsl */ `
                mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x),mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y),f.z); }
   // the drawing the face was modelled from, laid straight on from the front
   vec2 plan(vec2 p){ return vec2((536. + 249. * p.x) / 1070., 1. - (610. - 249. * p.y) / 1470.); }
-  // above zero: the part of the skull that opens
-  float lid(vec3 p){ return p.y - 1.50 - .30 * (p.z - .95); }
-  // left/right and near/far as the AI section sees the head, so it opens towards the visitor
-  vec2 split(vec3 p){ return vec2(.825 * p.x - .565 * p.z - .237, .565 * p.x + .825 * p.z + .347); }
-  // distance to the nearest join between the four plates
-  float joint(vec3 p){ float a = lid(p); return a > -.02 ? min(abs(a), min(abs(split(p).x), abs(split(p).y))) : abs(a); }
   vec3 bumpBy(vec3 n, vec3 pos, float h){
     vec3 a = dFdx(pos), b = dFdy(pos); vec3 r1 = cross(b, n), r2 = cross(n, a);
     float det = dot(a, r1); vec3 g = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
@@ -103,9 +89,9 @@ const COMMON = /* glsl */ `
   }`;
 
 /** paint: GLSL that may read vAtt, vP, vN and write diffuseColor, rough, metal, bump, ao, lit. */
-function skinned<T extends THREE.MeshStandardMaterial>(mat: T, u: Uniforms, paint: string, side = new THREE.Vector2()): T {
+function skinned<T extends THREE.MeshStandardMaterial>(mat: T, u: Uniforms, paint: string): T {
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u, { uSide: { value: side } });
+    Object.assign(sh.uniforms, u);
     sh.vertexShader = sh.vertexShader
       .replace("#include <common>", "#include <common>\nattribute vec4 att; varying vec3 vP, vN; varying vec4 vAtt;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvAtt = att; vP = position; vN = normal;");
@@ -132,41 +118,30 @@ function skinned<T extends THREE.MeshStandardMaterial>(mat: T, u: Uniforms, pain
 }
 
 const SHELL = "vec3(.50, .49, .54)";
+/** hair away from the front, where the drawing cannot reach */
 const HAIR = `
-  // each lock belongs to one plate, or to the part that stays
-  float cut = lid(vP);
-  if (uSide.x == 0.) { if (cut > .004) discard; }
-  else if (cut < -.004 || uSide.x * split(vP).x < -.004 || uSide.y * split(vP).y < -.004) discard;
-  vec3 t = texture2D(uSkin, plan(vP.xy)).rgb;
-  float strand = vn(vec3(dot(vP, vec3(.55, .25, .80)) * 60., dot(vP, vec3(-.2, .95, -.2)) * 60., dot(vP, vec3(.8, .1, -.6)) * 2.2));
-  t = mix(vec3(dot(t, vec3(.33))), t, .45);
-  vec3 own = mix(vec3(.0040, .0035, .0045), vec3(.012, .0105, .014), vAtt.z) * (.4 + 1.2 * strand);
-  float facing = smoothstep(.05, .45, vN.z) * smoothstep(-.35, .15, vP.z);
-  diffuseColor.rgb = mix(own, t * .55, facing * .8); lit += t * .30 * facing * .8;
-  bump = .004 * strand;
-  float j = joint(vP);
-  // the sawn faces between plates are bare metal
-  float sawn = j < .02 ? smoothstep(.90, .96, max(abs(dot(vN, vec3(0., .958, -.287))), max(abs(dot(vN, vec3(.825, 0., -.565))), abs(dot(vN, vec3(.565, 0., .825)))))) : 0.;
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.09, .09, .11), sawn); metal = .9 * sawn; rough = mix(rough, .4, sawn); lit *= 1. - sawn;
-  lit += VIOLET * uSeam * (1. - sawn) * (1.0 * smoothstep(.024, .003, j) + .10 * smoothstep(.16, 0., j));
-  lit += VIOLET * uAura * .05 * smoothstep(.6, 2.3, vP.y) * (.4 + strand);`;
+  float strand = vn(vec3(dot(vP, vec3(.55, .25, .80)) * 95., dot(vP, vec3(-.2, .95, -.2)) * 95., dot(vP, vec3(.8, .1, -.6)) * 3.));
+  vec3 own = mix(vec3(.0045, .0042, .0050), vec3(.030, .028, .033), strand * strand);`;
 const PAINT = {
-  head: `vec2 uv = plan(vP.xy);
+  head: `${HAIR}
+    vec2 uv = plan(vP.xy);
     vec3 m = texture2D(uMaps, uv).rgb;
     vec3 t = texture2D(uSkin, uv).rgb;
     float ax = abs(vP.x);
-    float ear = smoothstep(1.20, 1.28, ax) * step(-.95, vP.y) * step(vP.y, .42);
+    float ear = smoothstep(1.18, 1.25, ax) * step(-.80, vP.y) * step(vP.y, .30) * (1. - vAtt.x);
     // away from the front the drawing runs out: carry on in the same materials
     float facing = mix(max(smoothstep(.12, .40, vN.z), smoothstep(1.20, 1.06, ax) * step(-.12, vP.z)) * smoothstep(-.62, -.30, vP.z), smoothstep(.12, .5, vN.z), ear);
+    facing = mix(facing, max(facing, smoothstep(1.40, 1.15, ax) * smoothstep(-.1, .2, vP.z) * smoothstep(-.35, .05, vN.z)), vAtt.x);
     float plated = step(0., vP.x) * (1. - ear);
     vec3 skinTone = mix(vec3(.40, .185, .11), vec3(.42, .165, .125), ear);
-    vec3 far = mix(skinTone, ${SHELL}, plated);
+    vec3 far = mix(mix(skinTone, ${SHELL}, plated), own, vAtt.x);
+    plated *= 1. - step(.5, vAtt.x);
     float groove = m.b * facing, light = m.r * facing;
     if (plated > .5) {
       float s1 = abs(vP.z + .42 + .22 * vP.y), s2 = abs(vP.y + .62 + .5 * (vP.z + .3));
-      float sd = vP.z < -.30 ? s2 : 9.; sd = min(sd, vP.y < .9 ? s1 : 9.);
-      groove = max(groove, (1. - smoothstep(.008, .018, sd)) * (1. - facing));
-      light = max(light, (1. - smoothstep(.004, .013, s1)) * (1. - facing) * step(vP.y, .2));
+      float sd = vP.z < -.30 ? s2 : 9.; sd = min(sd, vP.y < .9 && vP.y > -.5 ? s1 : 9.);
+      groove = max(groove, (1. - smoothstep(.004, .024, sd)) * (1. - facing));
+      light = max(light, (1. - smoothstep(.004, .013, s1)) * (1. - facing) * step(vP.y, .2) * step(-.5, vP.y));
     }
     // moving eyes: iris and lid drawn inside the opening
     vec2 c = vP.x < 0. ? vec2(-.518, .088) : vec2(.582, .084);
@@ -174,7 +149,7 @@ const PAINT = {
       vec2 d = vP.xy - c - uGaze * vec2(.055, .025);
       float r = length(d) / .101;
       float ray = vn(vec3(atan(d.y, d.x) * 9., r * 3., 2.));
-      vec3 iris = mix(vec3(.085, .028, .012), vec3(.17, .062, .024), ray * smoothstep(.35, .8, r));
+      vec3 iris = mix(vec3(.045, .018, .010), vec3(.095, .038, .018), ray * smoothstep(.35, .8, r));
       iris = mix(iris, vec3(.008, .005, .005), smoothstep(.80, 1., r));
       iris = mix(vec3(.002), iris, smoothstep(.38, .44, r));
       iris *= mix(.45, 1.1, smoothstep(.10, -.08, vP.y - c.y));
@@ -186,42 +161,36 @@ const PAINT = {
       t = mix(t, lidCol * .85, m.g * smoothstep(-.004, .004, vP.y - lidY) * step(.02, uShut));
     }
     vec3 col = mix(far, t, facing);
-    bool within = vAtt.x > .5;
     // the drawing already holds its own light, so only part of it is lit again
-    diffuseColor.rgb = col * mix(.9, .50, facing); lit += col * .40 * facing;
-    float hard = mix(plated, step(.5, plated) * step(.62, dot(t, vec3(1.4))), facing);
-    rough = mix(.72, .34, hard); metal = .1 * hard;
-    diffuseColor.rgb *= 1. - .8 * groove; lit *= 1. - .6 * groove; bump = -.006 * groove;
+    diffuseColor.rgb = col * mix(.9, .42, facing); lit += col * .48 * facing;
+    float hard = mix(plated, step(.5, plated) * smoothstep(.13, .07, t.r - t.b) * smoothstep(.12, .2, t.g), facing);
+    rough = mix(.72, .34, hard); metal = .1 * hard; bump = .003 * strand * vAtt.x * (1. - facing);
+    diffuseColor.rgb *= 1. - .8 * groove; lit *= 1. - .6 * groove; bump -= .006 * groove;
     lit += (VIOLET * 1.3 + vec3(.35)) * light * (.75 + .25 * sin(uTime * 1.6 + vP.y * 3.));
-    if (within) {
-      // the well inside the skull
-      float rib = smoothstep(.42, .5, abs(fract(atan(vP.z + .42, vP.x) * 5.1) - .5));
-      float hoop = smoothstep(.40, .5, abs(fract(vP.y * 5.5) - .5));
-      diffuseColor.rgb = mix(vec3(.10, .10, .12), vec3(.02), max(rib, hoop)); metal = .9; rough = .38; bump = -.02 * max(rib, hoop);
-      lit = VIOLET * uSeam * (.10 + 1.2 * rib * smoothstep(.3, 1., vP.y));
-    }
     ao = mix(.45, 1., ao);`,
-  shell: `float inner = vAtt.x;
-    vec3 q = vP - vec3(0., .62, -.42);
-    float a = atan(q.z, q.x), e = atan(q.y, length(q.xz));
-    float rib = smoothstep(.43, .49, abs(fract(a * 2.55) - .5));
-    float hoop = smoothstep(.41, .47, abs(fract(e * 4.2) - .5));
-    float line = max(rib, hoop);
-    float cell = h31(vec3(floor(a * 2.55), floor(e * 4.2), 3.));
-    diffuseColor.rgb = mix(${SHELL}, mix(vec3(.05, .05, .065), vec3(.17, .17, .20), step(.5, cell)), inner);
-    metal = mix(.1, .85, inner); rough = mix(.3, mix(.45, .25, cell), inner);
-    diffuseColor.rgb *= 1. - .85 * line * inner; bump = -.02 * line * inner;
-    float j = joint(vP);
-  // the sawn faces between plates are bare metal
-  float sawn = j < .02 ? smoothstep(.90, .96, max(abs(dot(vN, vec3(0., .958, -.287))), max(abs(dot(vN, vec3(.825, 0., -.565))), abs(dot(vN, vec3(.565, 0., .825)))))) : 0.;
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.30, .30, .34), sawn); metal = mix(metal, .95, sawn); inner = max(inner, sawn); line *= 1. - sawn;
-    lit += VIOLET * uSeam * (.9 * smoothstep(.030, .012, abs(j - .035)) * (1. - inner) + .5 * line * inner * step(.62, cell));`,
-  hair: HAIR,
+  // a tuft of strands on a ribbon: x runs across it, y along it
+  hair: `${HAIR}
+    float across = vAtt.x * 7. + vAtt.z * 40. + sin(vAtt.y * 3. + vAtt.z * 9.) * .5;
+    float id = floor(across), f = abs(fract(across) - .5) * 2.;
+    float len = .55 + .45 * h31(vec3(id, vAtt.z * 90., 1.));
+    float thin = mix(.95, .16, smoothstep(.15, 1., vAtt.y / len));
+    float side = smoothstep(0., .10, vAtt.x) * smoothstep(1., .90, vAtt.x);
+    float cover = smoothstep(thin + .22, thin - .22, f) * step(vAtt.y, len) * side;
+    if (cover < .04) discard;
+    diffuseColor.a = cover;
+    vec3 t = texture2D(uSkin, plan(vP.xy)).rgb;
+    float facing = max(smoothstep(.10, .55, vN.z), smoothstep(1.3, 1.1, abs(vP.x)) * step(.3, vP.z)) * smoothstep(-.35, .10, vP.z) * step(dot(t, vec3(1.)), .55);
+    float tone = .55 + .9 * h31(vec3(id, vAtt.z * 50., 7.));
+    vec3 col = mix(own * 1.1, t, facing * .85) * tone;
+    diffuseColor.rgb = col * mix(.9, .45, facing); lit += col * .48 * facing;`,
+  neck: `diffuseColor.rgb = vP.x < 0. ? vec3(.40, .185, .11) : ${SHELL};
+    float line = vP.x > 0. ? 1. - smoothstep(.004, .026, abs(vP.y + 1.75 + .5 * vP.z)) : 0.;
+    diffuseColor.rgb *= 1. - .85 * line; bump = -.006 * line; rough = vP.x < 0. ? .62 : .32; ao = mix(.3, 1., ao);`,
   shirt: `float weave = vn(vP * vec3(95., 36., 95.)) * .5 + vn(vP * vec3(36., 115., 36.)) * .5;
     diffuseColor.rgb = vec3(.016, .015, .020) * (.7 + .7 * weave); bump = .003 * weave;
     float seam = 9.;
     if (vP.z > .1) seam = min(seam, abs(vP.x - .10));
-    if (abs(vP.x) > .95) seam = min(seam, abs(vP.y + 3.28 - .10 * abs(vP.x)));
+    if (abs(vP.x) > 1.2) seam = min(seam, abs(vP.y + 3.45 - .06 * abs(vP.x)));
     float l = 1. - smoothstep(.006, .016, seam); diffuseColor.rgb *= 1. - .5 * l; bump -= .010 * l;
     ao = mix(.3, 1., ao);`,
 };
@@ -271,20 +240,11 @@ function random(seed: number) {
 
 /* ---------- the figure ---------- */
 
-const PETALS = [
-  ["fl", -1, 1],
-  ["fr", 1, 1],
-  ["bl", -1, -1],
-  ["br", 1, -1],
-] as const;
-
-export function buildFigure({ geo, skin, maps }: Assets, opens = false) {
+export function buildFigure({ geo, skin, maps }: Assets) {
   const u: Uniforms = {
     uTime: { value: 0 },
     uGaze: { value: new THREE.Vector2() },
     uShut: { value: 0 },
-    uSeam: { value: 0 },
-    uAura: { value: 0 },
     uSkin: { value: skin },
     uMaps: { value: maps },
   };
@@ -307,37 +267,17 @@ export function buildFigure({ geo, skin, maps }: Assets, opens = false) {
   };
 
   put(geo.head, skinned(new THREE.MeshPhysicalMaterial({ roughness: 0.75, specularIntensity: 0.3 }), u, PAINT.head), inHead, true);
-  const hair = (x: number, z: number) => skinned(std({ roughness: 0.62 }), u, PAINT.hair, new THREE.Vector2(x, z));
-  const stays = hair(0, 0);
-  put(geo.hair_base, stays, inHead, true);
-  put(geo.locks_base, stays, inHead);
-
-  /* --- the four plates of the upper skull --- */
-  const shell = skinned(std({}), u, PAINT.shell);
-  const petals = PETALS.map(([name, x, z]) => {
-    // each half slides aside and leans out; front and back part slightly
-    const a = x * 0.96;
-    const b = z * 0.28;
-    const out = v3(0.825 * a + 0.565 * b, 0, -0.565 * a + 0.825 * b).normalize();
-    const hinge = v3(SKULL.c.x + out.x * SKULL.r.x * 0.97, 1.12 + out.z * 0.36, SKULL.c.z + out.z * SKULL.r.z * 0.9);
-    const axis = v3(out.z, 0, -out.x);
-    const group = new THREE.Group();
-    const inner = new THREE.Group();
-    group.position.copy(hinge);
-    inner.position.copy(hinge).negate();
-    group.add(inner);
-    inHead.add(group);
-    const m = hair(x, z);
-    put(geo[`hair_${name}`], m, inner, true);
-    put(geo[`locks_${name}`], m, inner);
-    put(geo[`shell_${name}`], shell, inner);
-    return { group, hinge, axis, out, front: z > 0 };
+  // strands are smoothed by coverage; alpha only ever adds up, so the page never shows through
+  const strands = std({
+    roughness: 0.55,
+    alphaToCoverage: true,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.ZeroFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneFactor,
   });
-  const core = opens ? buildCore() : null;
-  if (core) {
-    core.group.position.set(SKULL.c.x, 1.28, SKULL.c.z + 0.12);
-    inHead.add(core.group);
-  }
+  put(geo.hair, skinned(strands, u, PAINT.hair), inHead);
 
   /* --- neck: hose, cables, rams --- */
   const mats = {
@@ -385,14 +325,8 @@ export function buildFigure({ geo, skin, maps }: Assets, opens = false) {
     bins.lamp.push(tube([v3(k * 0.31, -1.6, 0.18), v3(k * 0.34, -2.1, 0.2), v3(k * 0.38, -2.5, 0.2)], 0.012, 16, 8));
   }
   flush(root);
-  // skin runs down one side of the neck, plate down the other
-  const flank = (k: number) => (s: number, t: number) => {
-    const a = k * lerp(0.98, 2.5, s) - k * 0.1 * (1 - t);
-    const r = 0.76 + 0.17 * (1 - t) ** 2;
-    return v3(Math.sin(a) * r, lerp(-2.95, -0.85, t), NZ + Math.cos(a) * r);
-  };
-  put(sheet(flank(-1), 0.035), std({ color: "#a06a52", roughness: 0.55 }), root);
-  put(sheet(flank(1), 0.035), std({ color: "#b4b2bd", roughness: 0.3, metalness: 0.15 }), root);
+  // skin down one side of the neck, plate down the other
+  put(geo.neck, skinned(std({ roughness: 0.55 }), u, PAINT.neck), root);
 
   /* --- shirt --- */
   const cloth = () => skinned(std({ roughness: 0.82 }), u, PAINT.shirt);
@@ -401,11 +335,11 @@ export function buildFigure({ geo, skin, maps }: Assets, opens = false) {
     const f = (s: number, t: number) => {
       const a = s * Math.PI * 0.9;
       const d = 1 - t;
-      const r = 1.03 + 0.09 * Math.sin(d * Math.PI) + d * (0.16 + 0.14 * s ** 3);
+      const r = 1.12 + 0.1 * Math.sin(d * Math.PI) + d * (0.2 + 0.16 * s ** 3);
       const top = -1.72 - 1.0 * s ** 2.6;
       return v3(
-        k * (Math.sin(a) * r * 0.98 + d * 0.55 * s ** 6),
-        top + 0.06 * Math.sin(d * Math.PI) - d * (0.42 + 0.34 * s ** 4),
+        k * (Math.sin(a) * r * 0.98 + d * 0.62 * s ** 6),
+        top + 0.06 * Math.sin(d * Math.PI) - d * (0.46 + 0.42 * s ** 4),
         -0.52 - Math.cos(a) * r * 0.92 + 0.05 * s,
       );
     };
@@ -414,27 +348,9 @@ export function buildFigure({ geo, skin, maps }: Assets, opens = false) {
     put(g, cloth(), root, true);
   }
 
-  return {
-    root,
-    head,
-    u,
-    lens: LENS,
-    core,
-    /** 0 shut, 1 fully open */
-    open(k: number) {
-      for (const { group, hinge, axis, out, front } of petals) {
-        const rise = smooth(k, 0, 0.3);
-        const swing = smooth(k, front ? 0.16 : 0.26, front ? 0.9 : 1);
-        group.position.copy(hinge).addScaledVector(out, 0.04 * rise + 0.56 * swing);
-        group.position.y += 0.06 * rise + (front ? -0.14 : -0.06) * swing;
-        group.quaternion.setFromAxisAngle(axis, swing * (front ? 0.50 : 0.40));
-      }
-    },
-  };
+  return { root, head, u, lens: LENS };
 }
 export type Figure = ReturnType<typeof buildFigure>;
-const lerp = THREE.MathUtils.lerp;
-const smooth = (x: number, a: number, b: number) => THREE.MathUtils.smootherstep(x, a, b);
 
 /** Studio light baked into an environment map. */
 export function studio(renderer: THREE.WebGLRenderer) {
@@ -451,7 +367,7 @@ export function studio(renderer: THREE.WebGLRenderer) {
   s.background = new THREE.Color("#25272b");
   box("#fff6ec", 7, [-6, 6, 6], 5, 5);
   box("#d9ccff", 3, [9, 3, 1], 2.5, 8);
-  box("#8a5cff", 1.1, [-9, -2, -3], 4, 9);
+  box("#c9b8ff", 0.9, [-9, -2, -3], 4, 9);
   box("#ffffff", 0.9, [2, 0, 10], 8, 5);
   box("#ffffff", 3, [0, 10, -1], 7, 3);
   const pm = new THREE.PMREMGenerator(renderer);

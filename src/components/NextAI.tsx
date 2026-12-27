@@ -17,7 +17,7 @@ export default function NextAI() {
         if (!e.isIntersecting) return;
         near.disconnect();
         import("../three/stage")
-          .then(({ machineStage }) => machineStage(canvas.current!, () => onRef.current))
+          .then(({ brainStage }) => brainStage(canvas.current!, () => onRef.current))
           .then((dispose) => {
             if (gone) dispose();
             else stop = dispose;

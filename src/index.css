@@ -47,7 +47,7 @@
 .hero-stage { position: sticky; top: 0; height: 100svh; min-height: 34rem; overflow: hidden; background: radial-gradient(ellipse at 50% 45%, #cf1a26, var(--crimson) 45%, #7d0a13 100%); }
 .hero canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 0.3s; }
 .is-ready canvas { opacity: 1; }
-.hero-photo { position: absolute; left: 50%; bottom: 0; height: min(100%, 153vw); width: auto; max-width: none; transform: translateX(-50%); }
+.hero-photo { position: absolute; left: 50%; bottom: 0; height: min(100%, 152.5vw); width: auto; max-width: none; transform: translateX(-50%); }
 .is-ready .hero-photo { visibility: hidden; }
 .hero h1 { position: absolute; inset: 13svh var(--gutter) auto; display: flex; justify-content: space-between; font-size: min(17.5vw, 46svh); line-height: 0.85; margin: 0; }
 .hero h1 span { animation: conquer 1.6s cubic-bezier(0.2, 0.9, 0.2, 1) both; }

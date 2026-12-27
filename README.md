@@ -21,7 +21,7 @@ npm run dev
 | 3D figure: materials, cables, eyes | `src/three/figure.ts` |
 | Camera, scroll and pointer motion | `src/three/stage.ts` |
 | Glass cases for the app icons | `src/three/vitrine.ts` |
-| AI core inside the skull | `src/three/core.ts` |
+| AI section: brain and processor | `src/three/brain.ts` |
 | Figure geometry and face textures | `public/figure/` |
 | Still picture shown before the 3D loads | `public/nyi-wai-3d.webp` |
 
