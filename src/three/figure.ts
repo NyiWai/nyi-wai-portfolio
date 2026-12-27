@@ -23,6 +23,7 @@ export interface Assets {
   geo: Record<string, THREE.BufferGeometry>;
   skin: THREE.Texture;
   maps: THREE.Texture;
+  wrap: THREE.Texture;
 }
 
 let pending: Promise<Assets> | undefined;
@@ -35,13 +36,15 @@ export function loadAssets() {
       return r;
     };
     const load = (f: string) => new THREE.TextureLoader().loadAsync(DIR + f);
-    const [info, bin, skin, maps] = await Promise.all([
+    const [info, bin, skin, maps, wrap] = await Promise.all([
       get("model.json").then((r) => r.json() as Promise<{ meshes: MeshInfo[] }>),
       get("model.bin").then((r) => r.arrayBuffer()),
       load("skin.jpg"),
       load("maps.png"),
+      load("wrap.jpg"),
     ]);
-    skin.colorSpace = THREE.SRGBColorSpace;
+    skin.colorSpace = wrap.colorSpace = THREE.SRGBColorSpace;
+    wrap.wrapS = THREE.RepeatWrapping;
     skin.anisotropy = maps.anisotropy = 8;
     const geo: Assets["geo"] = {};
     for (const m of info.meshes) {
@@ -53,7 +56,7 @@ export function loadAssets() {
       g.setIndex(new THREE.BufferAttribute(m.wide ? new Uint32Array(bin, m.idx, m.ni) : new Uint16Array(bin, m.idx, m.ni), 1));
       geo[m.name] = g;
     }
-    return { geo, skin, maps };
+    return { geo, skin, maps, wrap };
   })().catch((e) => {
     pending = undefined;
     throw e;
@@ -70,10 +73,12 @@ export interface Uniforms {
   uShut: { value: number };
   uSkin: { value: THREE.Texture };
   uMaps: { value: THREE.Texture };
+  /** skin and shell tones carried round the whole head */
+  uWrap: { value: THREE.Texture };
 }
 
 const COMMON = /* glsl */ `
-  uniform float uTime, uShut; uniform vec2 uGaze; uniform sampler2D uSkin, uMaps;
+  uniform float uTime, uShut; uniform vec2 uGaze; uniform sampler2D uSkin, uMaps, uWrap;
   varying vec3 vP, vN; varying vec4 vAtt;
   const vec3 VIOLET = vec3(.42, .13, 1.);
   float h31(vec3 p){ p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
@@ -82,6 +87,10 @@ const COMMON = /* glsl */ `
                mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x),mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y),f.z); }
   // the drawing the face was modelled from, laid straight on from the front
   vec2 plan(vec2 p){ return vec2((536. + 249. * p.x) / 1070., 1. - (610. - 249. * p.y) / 1470.); }
+  vec3 around(vec3 p){
+    vec2 q = vec2(atan(p.x, p.z + .45) / 6.28318 + .5, (p.y + 2.) / 3.9);
+    return textureLod(uWrap, q, 0.).rgb;
+  }
   vec3 bumpBy(vec3 n, vec3 pos, float h){
     vec3 a = dFdx(pos), b = dFdy(pos); vec3 r1 = cross(b, n), r2 = cross(n, a);
     float det = dot(a, r1); vec3 g = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
@@ -118,24 +127,27 @@ function skinned<T extends THREE.MeshStandardMaterial>(mat: T, u: Uniforms, pain
 }
 
 const SHELL = "vec3(.50, .49, .54)";
-/** hair away from the front, where the drawing cannot reach */
+/** Black hair, lit along the strand (two soft highlights, after Kajiya and Kay). */
 const HAIR = `
-  float strand = vn(vec3(dot(vP, vec3(.55, .25, .80)) * 95., dot(vP, vec3(-.2, .95, -.2)) * 95., dot(vP, vec3(.8, .1, -.6)) * 3.));
-  vec3 own = mix(vec3(.0045, .0042, .0050), vec3(.030, .028, .033), strand * strand);`;
+  float strand = vn(vec3(dot(vP, vec3(.38, -.10, .92)) * 80., dot(vP, vec3(-.25, .95, .15)) * 80., dot(vP, vec3(.89, .29, -.35)) * 2.5));
+  vec3 own = mix(vec3(.0040, .0036, .0038), vec3(.016, .0145, .0145), strand * strand);`;
 const PAINT = {
   head: `${HAIR}
     vec2 uv = plan(vP.xy);
     vec3 m = texture2D(uMaps, uv).rgb;
     vec3 t = texture2D(uSkin, uv).rgb;
     float ax = abs(vP.x);
-    float ear = smoothstep(1.18, 1.25, ax) * step(-.80, vP.y) * step(vP.y, .30) * (1. - vAtt.x);
-    // away from the front the drawing runs out: carry on in the same materials
-    float facing = mix(max(smoothstep(.12, .40, vN.z), smoothstep(1.20, 1.06, ax) * step(-.12, vP.z)) * smoothstep(-.62, -.30, vP.z), smoothstep(.12, .5, vN.z), ear);
-    facing = mix(facing, max(facing, smoothstep(1.40, 1.15, ax) * smoothstep(-.1, .2, vP.z) * smoothstep(-.35, .05, vN.z)), vAtt.x);
-    float plated = step(0., vP.x) * (1. - ear);
-    vec3 skinTone = mix(vec3(.40, .185, .11), vec3(.42, .165, .125), ear);
-    vec3 far = mix(mix(skinTone, ${SHELL}, plated), own, vAtt.x);
-    plated *= 1. - step(.5, vAtt.x);
+    // where the surface turns away the photograph would smear, so its own tones take over
+    float facing = smoothstep(.36, .74, vN.z) * smoothstep(-.55, -.15, vP.z);
+    // the middle of the face always comes straight from it
+    facing = max(facing, smoothstep(vP.y > .75 ? 1.20 : 1.0, vP.y > .75 ? 1.02 : .72, ax) * smoothstep(.25, .55, vP.z));
+    float fuzz = vn(vec3(vP.x * 60., vP.y * 26. + vP.z * 40., vP.z * 60.));
+    float over = smoothstep(.45, .65, vP.x); // hair meets the plate in a clean line
+    float hairy = smoothstep(mix(.12, .02, over), mix(.62, .14, over), vAtt.x + (strand + fuzz - 1.) * mix(.32, .02, over));
+    float front = smoothstep(.18, .60, vN.z) * smoothstep(-.30, .25, vP.z);
+    front = max(front, smoothstep(1.05, .85, ax) * smoothstep(.45, .75, vP.z) * smoothstep(-.35, .05, vN.z));
+    float plated = step(0., vP.x) * step(vAtt.x, .5);
+    vec3 far = around(vP);
     float groove = m.b * facing, light = m.r * facing;
     if (plated > .5) {
       float s1 = abs(vP.z + .42 + .22 * vP.y), s2 = abs(vP.y + .62 + .5 * (vP.z + .3));
@@ -160,11 +172,13 @@ const PAINT = {
       vec3 lidCol = texture2D(uSkin, plan(vec2(vP.x, c.y + .135))).rgb;
       t = mix(t, lidCol * .85, m.g * smoothstep(-.004, .004, vP.y - lidY) * step(.02, uShut));
     }
-    vec3 col = mix(far, t, facing);
+    vec3 col = mix(mix(far, t, facing), mix(own, t, front), hairy);
+    facing = mix(facing, front, hairy);
     // the drawing already holds its own light, so only part of it is lit again
-    diffuseColor.rgb = col * mix(.9, .42, facing); lit += col * .48 * facing;
+    diffuseColor.rgb = col * .44; lit += col * mix(.46, .48, facing) * mix(1., ao, .75);
     float hard = mix(plated, step(.5, plated) * smoothstep(.13, .07, t.r - t.b) * smoothstep(.12, .2, t.g), facing);
-    rough = mix(.72, .34, hard); metal = .1 * hard; bump = .003 * strand * vAtt.x * (1. - facing);
+    rough = mix(.72, .34, hard); metal = .1 * hard; bump = .003 * strand * hairy * (1. - facing) + .0012 * vn(vP * 70.) * (1. - hairy) * (1. - facing);
+    rough = mix(rough, .95, hairy);
     diffuseColor.rgb *= 1. - .8 * groove; lit *= 1. - .6 * groove; bump -= .006 * groove;
     lit += (VIOLET * 1.3 + vec3(.35)) * light * (.75 + .25 * sin(uTime * 1.6 + vP.y * 3.));
     ao = mix(.45, 1., ao);`,
@@ -173,17 +187,41 @@ const PAINT = {
     float across = vAtt.x * 7. + vAtt.z * 40. + sin(vAtt.y * 3. + vAtt.z * 9.) * .5;
     float id = floor(across), f = abs(fract(across) - .5) * 2.;
     float len = .55 + .45 * h31(vec3(id, vAtt.z * 90., 1.));
+    float soft = max(.20, fwidth(across) * 1.4);
     float thin = mix(.95, .16, smoothstep(.15, 1., vAtt.y / len));
     float side = smoothstep(0., .10, vAtt.x) * smoothstep(1., .90, vAtt.x);
-    float cover = smoothstep(thin + .22, thin - .22, f) * step(vAtt.y, len) * side;
+    float cover = smoothstep(thin + soft, thin - soft, f) * smoothstep(len, len - .08, vAtt.y) * side;
     if (cover < .04) discard;
     diffuseColor.a = cover;
     vec3 t = texture2D(uSkin, plan(vP.xy)).rgb;
-    float facing = max(smoothstep(.10, .55, vN.z), smoothstep(1.3, 1.1, abs(vP.x)) * step(.3, vP.z)) * smoothstep(-.35, .10, vP.z) * step(dot(t, vec3(1.)), .55);
-    float tone = .55 + .9 * h31(vec3(id, vAtt.z * 50., 7.));
-    vec3 col = mix(own * 1.1, t, facing * .85) * tone;
-    diffuseColor.rgb = col * mix(.9, .45, facing); lit += col * .48 * facing;`,
-  neck: `diffuseColor.rgb = vP.x < 0. ? vec3(.40, .185, .11) : ${SHELL};
+    float facing = smoothstep(.30, .75, vN.z) * smoothstep(-.10, .45, vP.z) * step(dot(t, vec3(1.)), .45);
+    float tone = .65 + .7 * h31(vec3(id, vAtt.z * 50., 7.));
+    // the direction of the strand on screen, from how the ribbon is laid out
+    vec3 px = dFdx(vViewPosition), py = dFdy(vViewPosition);
+    vec3 T = normalize(px * dFdy(vAtt.x) - py * dFdx(vAtt.x) + 1e-7);
+    vec3 E = normalize(vViewPosition);
+    vec3 n = normalize(vNormal) * (gl_FrontFacing ? 1. : -1.);
+    float shift = (h31(vec3(id, 3., vAtt.z * 70.)) - .5) * .28;
+    T = normalize(T + n * shift);
+    vec3 shine = vec3(0.);
+    for (int i = 0; i < 2; i++) {
+      vec3 L = i == 0 ? normalize(vec3(-.36, .62, .70)) : normalize(vec3(.80, .45, -.25));
+      vec3 H = normalize(L + E);
+      float th = dot(T, H), s = sqrt(max(0., 1. - th * th));
+      float reach = smoothstep(-.25, .55, dot(n, L));
+      shine += (i == 0 ? vec3(.060, .056, .054) : vec3(.050, .044, .066)) * (pow(s, 90.) * 1.1 + pow(s, 16.) * .28) * reach;
+    }
+    vec3 col = mix(own * 1.3 + shine * (.35 + .65 * vAtt.y), t, facing * .55) * tone;
+    diffuseColor.rgb = col * .35; lit += col * .62; rough = 1.;`,
+  ear: `vec3 c = around(vec3(vP.x < 0. ? -.95 : -.95, vP.y * .4 - .35, .12));
+    c = mix(c, c * vec3(1.0, .76, .70), .55 + .35 * (1. - vAtt.w));
+    c *= mix(vec3(.30, .17, .14), vec3(.96), smoothstep(.15, .95, vAtt.w));
+    c *= 1. - .85 * vAtt.z;
+    diffuseColor.rgb = c * .56; lit += c * .36 * mix(.35, 1., vAtt.w); rough = .62; bump = .0012 * vn(vP * 60.);
+    // light passes through the thin rim
+    lit += c * vec3(.35, .08, .05) * smoothstep(.55, .95, vAtt.w) * pow(1. - abs(dot(normalize(vNormal), normalize(vViewPosition))), 2.) * .5;`,
+  neck: `vec3 c = vP.x < 0. ? around(vec3(-.8, -1.0, .1)) * .92 : ${SHELL} * .8;
+    diffuseColor.rgb = c * .52; lit += c * .30 * smoothstep(-.9, -1.9, vP.y);
     float line = vP.x > 0. ? 1. - smoothstep(.004, .026, abs(vP.y + 1.75 + .5 * vP.z)) : 0.;
     diffuseColor.rgb *= 1. - .85 * line; bump = -.006 * line; rough = vP.x < 0. ? .62 : .32; ao = mix(.3, 1., ao);`,
   shirt: `float weave = vn(vP * vec3(95., 36., 95.)) * .5 + vn(vP * vec3(36., 115., 36.)) * .5;
@@ -240,13 +278,14 @@ function random(seed: number) {
 
 /* ---------- the figure ---------- */
 
-export function buildFigure({ geo, skin, maps }: Assets) {
+export function buildFigure({ geo, skin, maps, wrap }: Assets) {
   const u: Uniforms = {
     uTime: { value: 0 },
     uGaze: { value: new THREE.Vector2() },
     uShut: { value: 0 },
     uSkin: { value: skin },
     uMaps: { value: maps },
+    uWrap: { value: wrap },
   };
   const root = new THREE.Group();
   const head = new THREE.Group();
@@ -267,9 +306,11 @@ export function buildFigure({ geo, skin, maps }: Assets) {
   };
 
   put(geo.head, skinned(new THREE.MeshPhysicalMaterial({ roughness: 0.75, specularIntensity: 0.3 }), u, PAINT.head), inHead, true);
+  put(geo.ears, skinned(new THREE.MeshPhysicalMaterial({ roughness: 0.6, specularIntensity: 0.4 }), u, PAINT.ear), inHead, true);
   // strands are smoothed by coverage; alpha only ever adds up, so the page never shows through
   const strands = std({
-    roughness: 0.55,
+    roughness: 1,
+    envMapIntensity: 0.25,
     alphaToCoverage: true,
     blending: THREE.CustomBlending,
     blendSrc: THREE.OneFactor,
@@ -277,6 +318,8 @@ export function buildFigure({ geo, skin, maps }: Assets) {
     blendSrcAlpha: THREE.OneFactor,
     blendDstAlpha: THREE.OneFactor,
   });
+  // the tufts are stored in random order, so a phone can draw fewer of them evenly
+  if (matchMedia("(pointer: coarse)").matches) geo.hair.setDrawRange(0, Math.floor((geo.hair.index!.count * 0.6) / 36) * 36);
   put(geo.hair, skinned(strands, u, PAINT.hair), inHead);
 
   /* --- neck: hose, cables, rams --- */
